@@ -67,7 +67,7 @@ impl Api {
 
         let msg = next_json(&mut read).await?;
         if msg["type"] != "auth_required" {
-            bail!("Invalid ws handshake: {}", msg);
+            bail!("Invalid ws handshake: {msg}");
         }
 
         write
@@ -77,7 +77,7 @@ impl Api {
             .await?;
         let msg = next_json(&mut read).await?;
         if msg["type"] != "auth_ok" {
-            bail!("Invalid ws auth credentials: {}", msg);
+            bail!("Invalid ws auth credentials: {msg}");
         }
 
         write
@@ -88,13 +88,13 @@ impl Api {
             .await?;
         let msg = next_json(&mut read).await?;
         if msg["success"] != true {
-            bail!("Failed to subscribe: {}", msg);
+            bail!("Failed to subscribe: {msg}");
         }
 
         let (tx, rx) = channel(10);
         tokio::spawn(async move {
             if let Err(e) = pump(write, read, entity_id, tx).await {
-                error!("HA websocket connection lost: {:#}", e);
+                error!("HA websocket connection lost: {e:#}");
             }
         });
 
@@ -109,7 +109,7 @@ async fn next_json(read: &mut SplitStream<Ws>) -> anyhow::Result<Value> {
             .context("timed out waiting for HA websocket")?
             .ok_or_else(|| anyhow!("HA websocket closed"))??;
         if let Message::Text(text) = msg {
-            trace!("{}", text);
+            trace!("{text}");
             return Ok(serde_json::from_str(text.as_str())?);
         }
     }
@@ -132,7 +132,7 @@ async fn pump(
                 last_seen = Instant::now();
                 let text = match msg {
                     Message::Text(text) => text,
-                    Message::Close(frame) => bail!("closed by HA: {:?}", frame),
+                    Message::Close(frame) => bail!("closed by HA: {frame:?}"),
                     _ => continue,
                 };
                 // we get every state change in HA, skip the ones that can't be ours before parsing
@@ -142,12 +142,12 @@ async fn pump(
                 let value: Value = match serde_json::from_str(text.as_str()) {
                     Ok(v) => v,
                     Err(e) => {
-                        warn!("Failed to parse HA websocket message: {}\n{}", e, text);
+                        warn!("Failed to parse HA websocket message: {e}\n{text}");
                         continue;
                     }
                 };
                 if value["type"] != "event" {
-                    trace!("HA websocket message: {}", value);
+                    trace!("HA websocket message: {value}");
                     continue;
                 }
                 let new_state = &value["event"]["data"]["new_state"];
@@ -160,7 +160,7 @@ async fn pump(
                             return Ok(());
                         }
                     }
-                    Err(e) => warn!("Failed to parse state of {}: {}", entity_id, e),
+                    Err(e) => warn!("Failed to parse state of {entity_id}: {e}"),
                 }
             }
             _ = ping.tick() => {
@@ -171,7 +171,7 @@ async fn pump(
                 debug!("Sending HA websocket ping");
                 write.send(Message::text(json!({"id": ping_id, "type": "ping"}).to_string())).await?;
             }
-            _ = tx.closed() => return Ok(()),
+            () = tx.closed() => return Ok(()),
         }
     }
 }
