@@ -45,13 +45,19 @@ mqtt:
             - "off"
         mode_state_topic: "ebus-thermostat/mode"
         mode_command_topic: "ebus-thermostat/mode/set"
-        temperature_state_topic: "ebus-thermostat/temp"
-        temperature_command_topic: "ebus-thermostat/temp/set"
         temperature_low_state_topic: "ebus-thermostat/temp/low"
         temperature_high_state_topic: "ebus-thermostat/temp/high"
         temperature_low_command_topic: "ebus-thermostat/temp/low/set"
         temperature_high_command_topic: "ebus-thermostat/temp/high/set"
         current_temperature_topic: "ebus-thermostat/temp/current"
+```
+   This gives the dashboard low and high handles: heating starts at the low temperature and stops at the high one.
+   For a single set point instead, replace the four `temperature_low_*` and `temperature_high_*` lines with the two below;
+   the plugin then keeps the room within `temperature_band` of it. Don't configure both, as HA then only shows the single
+   set point.
+```yaml
+        temperature_state_topic: "ebus-thermostat/temp"
+        temperature_command_topic: "ebus-thermostat/temp/set"
 ```
 5. Configure the thermostat plugin in HA
 6. Enjoy the heat 🔥

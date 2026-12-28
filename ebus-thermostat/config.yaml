@@ -1,5 +1,5 @@
 name: "ebusd thermostat"
-version: "0.3.0"
+version: "0.3.1"
 slug: ebusd_thermostat
 description: "Control your ebus heater connected via ebusd"
 url: "https://github.com/daft-panda/hass-addons/tree/main/ebus-thermostat"

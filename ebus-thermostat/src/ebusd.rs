@@ -27,14 +27,14 @@ impl Ebusd {
 
     pub async fn apply_settings(&mut self, settings: &HeaterSettings) -> anyhow::Result<()> {
         let arg = settings.to_cmd_arg();
-        debug!("Setting mode {}", arg);
+        debug!("Setting mode {arg}");
         let result = self
-            .request(&format!("w -c bai SetModeOverride {}", arg))
+            .request(&format!("w -c bai SetModeOverride {arg}"))
             .await?;
-        debug!("Set mode result: {}", result);
+        debug!("Set mode result: {result}");
         let lower = result.to_lowercase();
         if lower.starts_with("err") || lower.contains("error") {
-            bail!("Set mode {} failed: {}", arg, result);
+            bail!("Set mode {arg} failed: {result}");
         }
         Ok(())
     }
@@ -59,11 +59,10 @@ impl Ebusd {
             .with_context(|| format!("connecting to ebusd at {}", self.endpoint))?;
         let mut conn = BufReader::new(stream);
 
-        let result =
-            Self::command(&mut conn, &format!("define -r {}", SET_MODE_DEFINITION)).await?;
-        debug!("Define message: {}", result);
+        let result = Self::command(&mut conn, &format!("define -r {SET_MODE_DEFINITION}")).await?;
+        debug!("Define message: {result}");
         if !result.contains("done") {
-            bail!("ebusd rejected message definition: {}", result);
+            bail!("ebusd rejected message definition: {result}");
         }
         info!("Connected to ebusd at {}", self.endpoint);
         Ok(conn)
@@ -72,7 +71,7 @@ impl Ebusd {
     /// Sends a command and reads the response, which ebusd terminates with an empty line.
     async fn command(conn: &mut BufReader<TcpStream>, cmd: &str) -> anyhow::Result<String> {
         conn.get_mut()
-            .write_all(format!("{}\n", cmd).as_bytes())
+            .write_all(format!("{cmd}\n").as_bytes())
             .await
             .context("writing to ebusd")?;
 
@@ -81,7 +80,7 @@ impl Ebusd {
             let mut line = String::new();
             let n = timeout(READ_TIMEOUT, conn.read_line(&mut line))
                 .await
-                .with_context(|| format!("ebusd read timed out after {:?}", READ_TIMEOUT))?
+                .with_context(|| format!("ebusd read timed out after {READ_TIMEOUT:?}"))?
                 .context("reading from ebusd")?;
             if n == 0 {
                 bail!("ebusd closed the connection");

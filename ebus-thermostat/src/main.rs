@@ -61,13 +61,13 @@ async fn main() {
     loop {
         let started = Instant::now();
         if let Err(e) = thermostat.run().await {
-            error!("Thermostat stopped: {:#}", e);
+            error!("Thermostat stopped: {e:#}");
         }
 
         if started.elapsed() > KEEPALIVE_INTERVAL {
             backoff = Duration::from_secs(1);
         }
-        info!("Restarting thermostat in {:?}", backoff);
+        info!("Restarting thermostat in {backoff:?}");
         sleep(backoff).await;
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
@@ -93,27 +93,17 @@ impl TemperaturePreferences {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HeaterMode {
-    AUTO,
-    HEAT,
-    OFF,
-}
-
-impl HeaterMode {
-    fn to_command_value(&self) -> String {
-        match self {
-            HeaterMode::AUTO => String::from("0"),
-            HeaterMode::HEAT => String::from("0"),
-            HeaterMode::OFF => String::from("0"),
-        }
-    }
+    Auto,
+    Heat,
+    Off,
 }
 
 impl fmt::Display for HeaterMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            HeaterMode::AUTO => "auto",
-            HeaterMode::HEAT => "heat",
-            HeaterMode::OFF => "off",
+            HeaterMode::Auto => "auto",
+            HeaterMode::Heat => "heat",
+            HeaterMode::Off => "off",
         })
     }
 }
@@ -123,9 +113,9 @@ impl FromStr for HeaterMode {
 
     fn from_str(s: &str) -> Result<Self> {
         match s {
-            "auto" => Ok(HeaterMode::AUTO),
-            "heat" => Ok(HeaterMode::HEAT),
-            "off" => Ok(HeaterMode::OFF),
+            "auto" => Ok(HeaterMode::Auto),
+            "heat" => Ok(HeaterMode::Heat),
+            "off" => Ok(HeaterMode::Off),
             _ => bail!("invalid heater mode"),
         }
     }
@@ -143,18 +133,15 @@ pub struct HeaterSettings {
 
 impl HeaterSettings {
     pub fn to_cmd_arg(&self) -> String {
+        // the heater's own mode stays 0 (auto), we control it through the flow temp
         format!(
-            "{};{};{};{};-;{};0;{};-;0;0;0",
-            self.hc_mode.to_command_value(),
+            "0;{};{};{};-;{};0;{};-;0;0;0",
             self.flow_temp_desired,
             self.hwc_temp_desired,
-            if let Some(v) = self.hwc_flow_temp_desired {
-                format!("{}", v)
-            } else {
-                "-".to_string()
-            },
-            if self.disable_hc { "1" } else { "0" },
-            if self.disable_hwc_load { "1" } else { "0" }
+            self.hwc_flow_temp_desired
+                .map_or_else(|| "-".to_string(), |v| v.to_string()),
+            u8::from(self.disable_hc),
+            u8::from(self.disable_hwc_load)
         )
     }
 }
@@ -162,7 +149,7 @@ impl HeaterSettings {
 impl Default for HeaterSettings {
     fn default() -> Self {
         Self {
-            hc_mode: HeaterMode::AUTO,
+            hc_mode: HeaterMode::Auto,
             flow_temp_desired: 0,
             hwc_temp_desired: 0,
             hwc_flow_temp_desired: None,
@@ -281,7 +268,7 @@ impl Thermostat {
         mqtt_options.set_credentials(self.mqtt_username.clone(), self.mqtt_password.clone());
         let (client, mut eventloop) = AsyncClient::new(mqtt_options, 100);
         client
-            .try_subscribe(format!("{}#", TOPIC_PREFIX), QoS::AtLeastOnce)
+            .try_subscribe(format!("{TOPIC_PREFIX}#"), QoS::AtLeastOnce)
             .context("subscribing to MQTT topics")?;
         self.mqtt = Some(client);
 
@@ -300,7 +287,7 @@ impl Thermostat {
                     let state = state.ok_or_else(|| anyhow!("Lost HA state updates"))?;
                     self.handle_temperature(&state.state);
                 }
-                _ = sleep_until(self.next_apply) => {
+                () = sleep_until(self.next_apply) => {
                     self.apply_settings().await;
                 }
             }
@@ -319,15 +306,12 @@ impl Thermostat {
             let event = match timeout_at(deadline, eventloop.poll()).await {
                 Ok(event) => event.context("MQTT connection failed")?,
                 Err(_) if subscribed => break,
-                Err(_) => bail!(
-                    "MQTT subscription not acknowledged within {:?}",
-                    SUBSCRIBE_TIMEOUT
-                ),
+                Err(_) => bail!("MQTT subscription not acknowledged within {SUBSCRIBE_TIMEOUT:?}"),
             };
             match event {
                 Event::Incoming(Incoming::Publish(p)) if p.retain => {
                     if let Some((topic, payload)) = decode(&p) {
-                        debug!("Retained {}: {}", topic, payload);
+                        debug!("Retained {topic}: {payload}");
                         retained.insert(topic.to_string(), payload.to_string());
                     }
                 }
@@ -346,7 +330,7 @@ impl Thermostat {
                 if let Some(payload) = retained.get(topic)
                     && let Err(e) = self.restore_state(topic, payload)
                 {
-                    warn!("Ignoring retained {}={}: {:#}", topic, payload, e);
+                    warn!("Ignoring retained {topic}={payload}: {e:#}");
                 }
             }
             // the retained state already reflects these
@@ -395,7 +379,7 @@ impl Thermostat {
             _ => self.restore_state(topic.trim_end_matches("/set"), payload),
         };
         if let Err(e) = result {
-            warn!("Ignoring invalid {} command {:?}: {:#}", topic, payload, e);
+            warn!("Ignoring invalid {topic} command {payload:?}: {e:#}");
             return;
         }
         if topic == "mode/set" {
@@ -429,14 +413,14 @@ impl Thermostat {
             _ => None,
         };
         let Some(temp) = temp.filter(|t| t.is_finite()) else {
-            warn!("Thermometer state is not a temperature: {}", state);
+            warn!("Thermometer state is not a temperature: {state}");
             return;
         };
 
         if self.current_temperature == Some(temp) {
             return;
         }
-        debug!("Temp update: {}", temp);
+        debug!("Temp update: {temp}");
         self.current_temperature = Some(temp);
         self.publish("temp/current", temp.to_string());
         self.evaluate();
@@ -445,7 +429,7 @@ impl Thermostat {
     /// Decides whether the heater should be running and schedules an update if that changed.
     fn evaluate(&mut self) {
         let flow_temp = self.settings.flow_temp_desired;
-        let desired = if self.settings.hc_mode == HeaterMode::OFF {
+        let desired = if self.settings.hc_mode == HeaterMode::Off {
             0
         } else {
             match self.current_temperature {
@@ -458,7 +442,7 @@ impl Thermostat {
             return;
         }
 
-        debug!("Flow temp {} -> {}", flow_temp, desired);
+        debug!("Flow temp {flow_temp} -> {desired}");
         self.settings.flow_temp_desired = desired;
         // don't toggle the heater more often than maintain_state_for
         let now = Instant::now();
@@ -479,10 +463,7 @@ impl Thermostat {
                 self.next_apply = Instant::now() + KEEPALIVE_INTERVAL;
             }
             Err(e) => {
-                error!(
-                    "Failed to apply settings, retrying in {:?}: {:#}",
-                    RETRY_INTERVAL, e
-                );
+                error!("Failed to apply settings, retrying in {RETRY_INTERVAL:?}: {e:#}");
                 self.next_apply = Instant::now() + RETRY_INTERVAL;
             }
         }
@@ -501,12 +482,12 @@ impl Thermostat {
     fn publish(&self, topic: &str, payload: String) {
         let Some(client) = &self.mqtt else { return };
         if let Err(e) = client.try_publish(
-            format!("{}{}", TOPIC_PREFIX, topic),
+            format!("{TOPIC_PREFIX}{topic}"),
             QoS::AtLeastOnce,
             true,
             payload,
         ) {
-            error!("Failed to publish to {}: {:?}", topic, e);
+            error!("Failed to publish to {topic}: {e:?}");
         }
     }
 
@@ -607,4 +588,46 @@ pub struct Options {
     /// Where climate settings are persisted across restarts
     #[arg(long, default_value = "/data/state.json")]
     state_file: PathBuf,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heater_command_format() {
+        let mut settings = HeaterSettings {
+            hwc_temp_desired: 60,
+            ..Default::default()
+        };
+        assert_eq!(settings.to_cmd_arg(), "0;0;60;-;-;0;0;0;-;0;0;0");
+        settings.flow_temp_desired = 60;
+        settings.hwc_flow_temp_desired = Some(55);
+        settings.disable_hc = true;
+        settings.disable_hwc_load = true;
+        assert_eq!(settings.to_cmd_arg(), "0;60;60;55;-;1;0;1;-;0;0;0");
+    }
+
+    #[test]
+    fn mode_names_match_mqtt_and_saved_state() {
+        for name in ["auto", "heat", "off"] {
+            let mode: HeaterMode = name.parse().unwrap();
+            assert_eq!(mode.to_string(), name);
+            assert_eq!(serde_json::to_value(&mode).unwrap(), name);
+        }
+        assert!("cool".parse::<HeaterMode>().is_err());
+    }
+
+    #[test]
+    fn set_point_moves_the_band() {
+        let mut prefs = TemperaturePreferences {
+            temperature_band: 0.5,
+            lower_bound: 0.0,
+            higher_bound: 0.0,
+            set_point: 0.0,
+            maintain_state_for: Duration::ZERO,
+        };
+        prefs.set_set_point(21.0);
+        assert_eq!((prefs.lower_bound, prefs.higher_bound), (20.5, 21.5));
+    }
 }
